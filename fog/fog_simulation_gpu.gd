@@ -10,7 +10,7 @@ const STAMP_FLOAT_COUNT := 8
 const MAX_BURSTS := 4
 const MAX_CUT_SEGMENTS := 16
 const SHOCK_FLOAT_COUNT := 8
-enum ShockType { RADIAL, CUT, SQUARE }
+enum ShockType { RADIAL, CUT, SQUARE, DIRECTIONAL_CUT }
 const MAX_SHOCK_SUBSTEPS := 64
 const MAX_SLOPE_SUBSTEPS := 8
 const MAX_COMPRESSION_SUBSTEPS := 10
@@ -444,7 +444,7 @@ func _shock_regions(shocks: PackedByteArray, area: Vector2, center: Vector2, cel
 		var radius := shocks.decode_float(offset + 8)
 		var region := ShockRegion.new()
 		var shape := int(shocks.decode_float(offset + 24))
-		if shape == ShockType.CUT:
+		if shape == ShockType.CUT or shape == ShockType.DIRECTIONAL_CUT:
 			endpoint = Vector2(shocks.decode_float(offset + 16), shocks.decode_float(offset + 20))
 			radius = maxf(radius, 2.0 * cell)
 			region.cut_speed = speed

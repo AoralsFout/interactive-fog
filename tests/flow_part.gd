@@ -36,6 +36,7 @@ func _run() -> void:
 	_save_density(after, "part-open")
 	await _steps(30)
 	_check(_sample(_state(), Vector2.ZERO).r < 0.2, "opening retains history after the parting force expires")
+	await _directional_cut(before)
 	var wall := FogObstacle3D.new()
 	wall.sync_prefab_geometry = false
 	wall.shape = FogObstacle3D.Shape.BOX
@@ -103,6 +104,29 @@ func _run() -> void:
 	await _ui()
 	print("FLOW_PART_RESULT failures=%d" % _failures)
 	quit(0 if _failures == 0 else 1)
+
+
+func _directional_cut(before: Image) -> void:
+	var mass := _mass(before)
+	for direction: float in [-1.0, 1.0]:
+		await _reset()
+		_field.part(Vector3(-3, 0, 0), Vector3(3, 0, 0), 0.9, 4.6, 0.44, Vector2(0.0, direction))
+		await _steps(6)
+		var active := _state()
+		_check(direction * _sample(active, Vector2(0, -0.3)).b > 1.0
+			and direction * _sample(active, Vector2(0, 0.3)).b > 1.0,
+			"both sides of the stroke follow the signed sweep direction %+.0f" % direction)
+		await _steps(12)
+		var swept := _state()
+		var downstream_peak := 0.0
+		var upstream_peak := 0.0
+		for index in range(21):
+			var distance := lerpf(0.55, 1.1, index / 20.0)
+			downstream_peak = maxf(downstream_peak, _sample(swept, Vector2(0, direction * distance)).r)
+			upstream_peak = maxf(upstream_peak, _sample(swept, Vector2(0, -direction * distance)).r)
+		_check(downstream_peak > 1.4 and upstream_peak < 1.05,
+			"directional sweep builds one bank: downstream %.3f, upstream %.3f" % [downstream_peak, upstream_peak])
+		_check(absf(_mass(swept) / mass - 1.0) < 0.0005, "directional sweep conserves fog density")
 
 
 func _finite(image: Image) -> bool:

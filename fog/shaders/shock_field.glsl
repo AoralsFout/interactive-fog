@@ -4,9 +4,11 @@
 layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
 
 struct Shock { vec4 front; vec4 shape; };
-// shape.z matches FogSimulationGPU.ShockType. For a square, shape.yw stores its X axis in world XZ.
+// shape.z matches FogSimulationGPU.ShockType. Squares store their XZ axis in shape.yw.
+// Directional cuts store their push angle in shape.w.
 const float SHOCK_CUT=1.0;
 const float SHOCK_SQUARE=2.0;
+const float SHOCK_DIRECTIONAL_CUT=3.0;
 layout(std430,set=0,binding=3) readonly buffer Shocks { Shock items[]; } shocks;
 layout(rgba16f,set=0,binding=4) uniform writeonly image2D shock_velocity;
 layout(push_constant,std430) uniform ActiveBounds { ivec2 origin; ivec2 extent; int members; float scale; ivec2 pad; } active_bounds;
@@ -37,7 +39,7 @@ vec2 impulse_at(vec2 uv,float cell) {
     for(int i=0;i<int(params.solver.y);i++) {
         if ((active_bounds.members & (1 << i)) == 0) { continue; }
         Shock s=shocks.items[i];
-        if(s.shape.z==SHOCK_CUT) {
+        if(s.shape.z==SHOCK_CUT || s.shape.z==SHOCK_DIRECTIONAL_CUT) {
             vec2 segment=s.shape.xy-s.front.xy;
             float along=clamp(dot(p-s.front.xy,segment)/max(dot(segment,segment),0.000001),0.0,1.0);
             vec2 source=s.front.xy+segment*along;
@@ -47,8 +49,13 @@ vec2 impulse_at(vec2 uv,float cell) {
             if(distance>=width || score<=best_cut) { continue; }
             float visibility=visible_from(source,p,cell);
             if(visibility<=0.0) { continue; }
-            float profile=min(distance/(width*0.3),1.0)*(1.0-smoothstep(width*0.55,width,distance));
-            cut_velocity=offset/max(distance,0.0001)*s.front.w*profile;
+            if(s.shape.z==SHOCK_DIRECTIONAL_CUT) {
+                float profile=1.0-smoothstep(width*0.25,width,distance);
+                cut_velocity=vec2(cos(s.shape.w),sin(s.shape.w))*s.front.w*profile;
+            } else {
+                float profile=min(distance/(width*0.3),1.0)*(1.0-smoothstep(width*0.55,width,distance));
+                cut_velocity=offset/max(distance,0.0001)*s.front.w*profile;
+            }
             best_cut=score;
             continue;
         }

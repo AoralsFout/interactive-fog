@@ -226,11 +226,12 @@ func get_coordinate_texture() -> Texture2D:
 	return _simulation.coordinate_texture if _simulation != null else null
 
 
-## 沿线段把雾拨到两侧；实际密度和材质坐标共享守恒搬运，不擦除路径。
-func part(from: Vector3, to: Vector3, radius := 0.65, speed := 3.0, duration := 0.3) -> void:
+## 沿线段拨雾，密度与材质坐标共享守恒搬运。direction 为零时向两侧拨开，非零时统一沿世界 XZ 方向推送。
+func part(from: Vector3, to: Vector3, radius := 0.65, speed := 3.0, duration := 0.3,
+		direction := Vector2.ZERO) -> void:
 	if _active_cuts.size() >= FogSimulationGPU.MAX_CUT_SEGMENTS:
 		_active_cuts.pop_front()
-	_active_cuts.append(FogCut.new(from, to, radius, speed, duration))
+	_active_cuts.append(FogCut.new(from, to, radius, speed, duration, direction))
 
 
 func get_diagnostics_texture() -> Texture2D:
