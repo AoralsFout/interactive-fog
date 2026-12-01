@@ -3,6 +3,8 @@ extends CanvasLayer
 signal brush_mode_selected(mode: int)
 signal thin_fog_selected(active: bool)
 signal fog_quality_selected(index: int)
+signal effect_selected(index: int)
+signal reset_requested
 
 enum FogQuality { HIGH, PERFORMANCE, THIN_LAYER, HORIZONTAL_SLICES }
 ## 调参面板独立场景。% 唯一节点引用只在此 HUD 的 owner 范围内解析。
@@ -68,6 +70,8 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	%FogQuality.item_selected.connect(set_fog_quality)
+	%EffectChoice.item_selected.connect(effect_selected.emit)
+	%PlaybackSpeed.item_selected.connect(_set_playback_speed)
 	%StirButton.pressed.connect(_select_brush_mode.bind(0))
 	%PartButton.pressed.connect(_select_brush_mode.bind(1))
 	%BurstButton.pressed.connect(_select_brush_mode.bind(2))
@@ -78,7 +82,7 @@ func _ready() -> void:
 	%RecoverySlider.value_changed.connect(_set_recovery)
 	%WindSlider.value_changed.connect(_set_wind)
 	%HeightSlider.value_changed.connect(_set_height)
-	%ResetButton.pressed.connect(_field.reset_simulation)
+	%ResetButton.pressed.connect(reset_requested.emit)
 	%PauseButton.toggled.connect(_set_paused)
 	%DebugButton.toggled.connect(_set_debug_visible)
 	%DebugMode.item_selected.connect(_set_debug_mode)
@@ -100,7 +104,30 @@ func _process(delta: float) -> void:
 
 
 func toggle_pause() -> void:
-	%PauseButton.button_pressed = not %PauseButton.button_pressed
+	set_paused(not %PauseButton.button_pressed)
+
+
+func set_paused(paused: bool) -> void:
+	%PauseButton.button_pressed = paused
+
+
+func show_effect_choices(titles: PackedStringArray) -> void:
+	%Eyebrow.hide()
+	%Title.text = "效果演示"
+	%BrushModes.hide()
+	%EffectChoice.clear()
+	for title in titles:
+		%EffectChoice.add_item(title)
+	%EffectChoice.select(0)
+	%EffectChoice.show()
+	%PlaybackSpeedRow.show()
+	%ResetButton.text = "重播"
+	%HelpPanel.offset_top = -82.0
+	%HelpText.text = "右键拖动  环绕     滚轮  缩放\nR  重播     P  暂停     Tab  场图"
+
+
+func _set_playback_speed(index: int) -> void:
+	_field.playback_speed = %PlaybackSpeed.get_item_id(index) / 100.0
 
 
 func _select_brush_mode(mode: int) -> void:

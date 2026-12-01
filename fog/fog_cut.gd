@@ -24,10 +24,10 @@ func advance(step: float) -> PackedFloat32Array:
 	var middle := elapsed + active * 0.5
 	elapsed = minf(elapsed + step, duration)
 	var fade := 1.0 - smoothstep(0.45, 1.0, middle / duration)
-	# shape.z=1 标记线段拨开；强度含最后一个不完整时间步的比例。
+	# 强度含最后一个不完整时间步的比例。
 	return PackedFloat32Array([
 		start.x, start.y, radius, speed * fade * active / step,
-		end.x, end.y, 1.0, 0.0,
+		end.x, end.y, float(FogSimulationGPU.ShockType.CUT), 0.0,
 	])
 
 

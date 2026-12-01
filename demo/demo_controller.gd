@@ -1,4 +1,4 @@
-extends Node3D
+extends "res://demo/demo_stage.gd"
 ## 演示输入与面板胶水。雾算法完全位于 fog/，不依赖此控制器或这些 UI 节点。
 signal brush_mode_changed(mode: int)
 enum BrushMode { STIR, PART, BURST }
@@ -15,7 +15,6 @@ enum BrushMode { STIR, PART, BURST }
 			_brush_interactor.enabled = false
 		if is_node_ready():
 			_sync_brush_mode()
-@export_node_path("Node3D") var fog_field_path := NodePath("FogField")
 @export_node_path("Camera3D") var camera_path := NodePath("CameraRig/Camera3D")
 @export_node_path("Node3D") var brush_path := NodePath("MouseBrush")
 @export_node_path("Node3D") var player_path := NodePath("Player")
@@ -56,28 +55,23 @@ enum BrushMode { STIR, PART, BURST }
 @export_range(0.0, 8.0, 0.1) var burst_swirl := 1.5
 @export_range(0.08, 1.5, 0.05, "suffix:m") var burst_rim_width := 0.45
 
-@onready var _field := get_node(fog_field_path) as InteractiveFogField
 @onready var _camera := get_node(camera_path) as Camera3D
 @onready var _brush := get_node(brush_path) as Node3D
 @onready var _brush_interactor := _brush.get_node("FogInteractor") as FogInteractor3D
 @onready var _brush_ring := _brush.get_node("Ring") as MeshInstance3D
 @onready var _player := get_node(player_path) as FogDemoPlayer
-@onready var _hud := $HUD as FogDemoHUD
 
 var _painting := false
 var _valid_brush := false
 var _terrain_clicks: Array[Vector2] = []
 var _cursor_material: StandardMaterial3D
-var _custom_fog_active := false
-var _previous_native_fog := true
-@onready var _environment: Environment = $WorldEnvironment.environment
 
 
 func _ready() -> void:
+	super()
 	_cursor_material = _brush_ring.material_override.duplicate() as StandardMaterial3D
 	_brush_ring.material_override = _cursor_material
 	_hud.brush_mode_selected.connect(set_brush_mode)
-	_hud.fog_quality_selected.connect(_set_fog_renderer)
 	brush_mode_changed.connect(_hud.set_brush_mode)
 	_player.jumped.connect(_gather_at_takeoff)
 	_player.landed.connect(_spread_at_landing)
@@ -89,21 +83,6 @@ func _ready() -> void:
 
 func set_brush_mode(mode: int) -> void:
 	brush_mode = mode
-
-
-func _set_fog_renderer(index: int) -> void:
-	var custom := index in [FogDemoHUD.FogQuality.THIN_LAYER, FogDemoHUD.FogQuality.HORIZONTAL_SLICES]
-	if custom != _custom_fog_active:
-		if custom:
-			_previous_native_fog = _environment.volumetric_fog_enabled
-		_environment.volumetric_fog_enabled = false if custom else _previous_native_fog
-		_custom_fog_active = custom
-	_field.get_node("HorizontalSlices").set_active(index == FogDemoHUD.FogQuality.HORIZONTAL_SLICES)
-
-
-func _exit_tree() -> void:
-	if _custom_fog_active:
-		_environment.volumetric_fog_enabled = _previous_native_fog
 
 
 func _sync_brush_mode() -> void:
@@ -224,9 +203,5 @@ func _unhandled_input(event: InputEvent) -> void:
 			_apply_brush_click()
 	elif event.is_action_pressed("fog_tool_toggle"):
 		brush_mode = (brush_mode + 1) % BrushMode.size()
-	elif event.is_action_pressed("fog_reset"):
-		_field.reset_simulation()
-	elif event.is_action_pressed("fog_pause"):
-		_hud.toggle_pause()
-	elif event.is_action_pressed("fog_debug"):
-		_hud.toggle_debug()
+	else:
+		super(event)

@@ -10,8 +10,11 @@ const STAMP_FLOAT_COUNT := 8
 const MAX_BURSTS := 4
 const MAX_CUT_SEGMENTS := 16
 const SHOCK_FLOAT_COUNT := 8
+enum ShockType { RADIAL, CUT, SQUARE }
 const MAX_SHOCK_SUBSTEPS := 64
 const MAX_SLOPE_SUBSTEPS := 8
+const MAX_COMPRESSION_SUBSTEPS := 10
+const COMPRESSION_DIFFUSIVITY := 0.12
 const PARAMETER_BYTES := 7 * 16
 const SHADERS := {
 	"obstacles": preload("res://fog/shaders/build_obstacles.glsl"),
@@ -31,6 +34,7 @@ const SHADERS := {
 	"shock_field": preload("res://fog/shaders/shock_field.glsl"),
 	"shock_seed": preload("res://fog/shaders/shock_seed.glsl"),
 	"shock_transport": preload("res://fog/shaders/shock_transport.glsl"),
+	"compression_relax": preload("res://fog/shaders/compression_relax.glsl"),
 }
 
 # Each region owns a disjoint padded rectangle and a conservative local CFL bound.
@@ -98,10 +102,12 @@ func start(resolution: int, density_resolution: int) -> void:
 
 func advance(parameters: PackedFloat32Array, stamps: PackedFloat32Array,
 		obstacles: PackedFloat32Array, rebuild: bool, iterations: int, shocks: PackedFloat32Array,
-		multigrid_cycles := 0, slope_texture: Texture2D = null, slope_bounds := Rect2()) -> void:
+		multigrid_cycles := 0, slope_texture: Texture2D = null, slope_bounds := Rect2(),
+		compression_bounds := Rect2()) -> void:
 	RenderingServer.call_on_render_thread(_advance.bind(
 		parameters.to_byte_array(), stamps.to_byte_array(), obstacles.to_byte_array() if rebuild else PackedByteArray(),
-		rebuild, iterations, shocks.to_byte_array(), multigrid_cycles, slope_texture, slope_bounds))
+		rebuild, iterations, shocks.to_byte_array(), multigrid_cycles, slope_texture, slope_bounds,
+		compression_bounds))
 
 
 func shutdown() -> void:
@@ -237,6 +243,11 @@ func _initialize(resolution: int, density_resolution: int) -> void:
 			_image(5, _states[1 - index]), _image(6, _coordinates[1 - index]),
 			_image(7, _display)])
 		_sets["shock_transport%d" % index] = _make_set("shock_transport", uniforms)
+		uniforms = _common(_velocity)
+		uniforms.append_array([
+			_sample(3, _states[index]), _sample(4, _coordinates[index]),
+			_image(5, _states[1 - index]), _image(6, _coordinates[1 - index]), _image(7, _display)])
+		_sets["compression_relax%d" % index] = _make_set("compression_relax", uniforms)
 		_sets["shock_seed%d" % index] = _make_set("shock_seed", [
 			_sample(3, _states[index]), _sample(4, _coordinates[index]),
 			_image(5, _states[1 - index]), _image(6, _coordinates[1 - index])])
@@ -316,7 +327,7 @@ func _v_cycle(list: int, depth: int, read: int) -> int:
 
 func _advance(parameters: PackedByteArray, stamps: PackedByteArray,
 		obstacles: PackedByteArray, rebuild: bool, iterations: int, shocks: PackedByteArray,
-		multigrid_cycles: int, slope_texture: Texture2D, slope_bounds: Rect2) -> void:
+		multigrid_cycles: int, slope_texture: Texture2D, slope_bounds: Rect2, compression_bounds: Rect2) -> void:
 	if not _ready_on_gpu:
 		return
 	var dt := parameters.decode_float(32)
@@ -371,6 +382,9 @@ func _advance(parameters: PackedByteArray, stamps: PackedByteArray,
 			_transport_region(list, region, dt, cell)
 	if transport_slope:
 		_transport_slope(list, dt, area / _density_resolution, parameters.decode_float(60), slope_bounds)
+	if dt > 0.0 and compression_bounds.has_area():
+		var center := Vector2(parameters.decode_float(8), parameters.decode_float(12))
+		_relax_compression(list, dt, area, center, compression_bounds)
 	_rd.compute_list_end()
 	coordinate_texture.texture_rd_rid = _coordinates[_read]
 
@@ -429,12 +443,19 @@ func _shock_regions(shocks: PackedByteArray, area: Vector2, center: Vector2, cel
 		var endpoint := point
 		var radius := shocks.decode_float(offset + 8)
 		var region := ShockRegion.new()
-		if shocks.decode_float(offset + 24) > 0.5:
+		var shape := int(shocks.decode_float(offset + 24))
+		if shape == ShockType.CUT:
 			endpoint = Vector2(shocks.decode_float(offset + 16), shocks.decode_float(offset + 20))
 			radius = maxf(radius, 2.0 * cell)
 			region.cut_speed = speed
 		else:
 			radius = maxf(radius, cell) + maxf(shocks.decode_float(offset + 16), 2.0 * cell)
+			if shape == ShockType.SQUARE:
+				var axis := Vector2(shocks.decode_float(offset + 20), shocks.decode_float(offset + 28)).abs()
+				# Project the rotated half width and velocity onto either grid axis.
+				var projection := axis.x + axis.y
+				radius *= projection
+				speed *= projection
 			region.burst_speed = speed
 		var low := ((point.min(endpoint) - Vector2.ONE * radius - center) / area + Vector2.ONE * 0.5) * _density_resolution
 		var high := ((point.max(endpoint) + Vector2.ONE * radius - center) / area + Vector2.ONE * 0.5) * _density_resolution
@@ -476,6 +497,37 @@ func _transport_region(list: int, region: ShockRegion, dt: float, cell: float) -
 		push.encode_s32(4, int(i == steps - 1))
 		_dispatch(list, "shock_transport", _sets["shock_transport%d" % read_index], _density_resolution, push, rect.size)
 		read_index = 1 - read_index
+	_publish_region(list, read_index, rect)
+
+
+func _relax_compression(list: int, dt: float, area: Vector2, center: Vector2, bounds: Rect2) -> void:
+	var cell := area / _density_resolution
+	var domain_origin := center - area * 0.5
+	var low := Vector2i(((bounds.position - domain_origin) / cell).floor())
+	var high := Vector2i(((bounds.end - domain_origin) / cell).ceil())
+	var domain := Rect2i(0, 0, _density_resolution, _density_resolution)
+	var rect := Rect2i(low, high - low).intersection(domain)
+	if not rect.has_area():
+		return
+	var fraction := Vector2.ONE * COMPRESSION_DIFFUSIVITY * dt / (cell * cell)
+	# Each cell has two faces per axis. The sum bound prevents draining or overshooting.
+	var desired := maxi(1, ceili((fraction.x + fraction.y) / 0.45))
+	var steps := mini(desired, MAX_COMPRESSION_SUBSTEPS)
+	fraction /= desired
+	var push := PackedInt32Array([rect.position.x, rect.position.y, rect.size.x, rect.size.y, 0, 0, 0, 0]).to_byte_array()
+	push.encode_float(16, fraction.x)
+	push.encode_float(20, fraction.y)
+	push.encode_float(24, dt / steps)
+	var read_index := _read
+	for index in range(steps):
+		push.encode_float(28, float(index == steps - 1))
+		_dispatch(list, "compression_relax", _sets["compression_relax%d" % read_index],
+			_density_resolution, push, rect.size)
+		read_index = 1 - read_index
+	_publish_region(list, read_index, rect)
+
+
+func _publish_region(list: int, read_index: int, rect: Rect2i) -> void:
 	# The canonical texture already holds all other regions. Copy back only an odd result.
 	if read_index != _read:
 		var copy_push := PackedInt32Array([rect.position.x, rect.position.y, rect.size.x, rect.size.y]).to_byte_array()

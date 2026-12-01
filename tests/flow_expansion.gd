@@ -119,11 +119,117 @@ func _run() -> void:
 	await _steps(20)
 	_check(_mass(_state()) < edge_before and absf(_sample(_state(), Vector2(10.5, 0.0)).r - 1.0) < 0.001,
 		"open boundary lets fog leave without wrapping or creating a remote wave")
+	await _square_expansion(mass_before)
+	await _compression_relaxation()
 	_field.queue_free()
 	await _frames(4)
 	await _input_path()
+	await _cube_drop_path()
 	print("FLOW_EXPANSION_RESULT failures=%d" % _failures)
 	quit(0 if _failures == 0 else 1)
+
+
+func _square_expansion(mass_before: float) -> void:
+	await _reset()
+	var angle := deg_to_rad(28.0)
+	_field.burst_square(Vector3.ZERO, 1.0, 2.3, angle, 0.8, 1.2, 0.55)
+	await _steps(20)
+	var after := _state()
+	var nearest := INF
+	var farthest := 0.0
+	var weakest := INF
+	# Face and corner peaks should have the same square half-width, even on a rotated footprint.
+	for direction: Vector2 in [Vector2.RIGHT, Vector2.DOWN, Vector2.ONE, Vector2(1.0, -1.0)]:
+		var peak := 0.0
+		var width := 0.0
+		for index in range(49):
+			var distance := 2.0 + index * 0.05
+			var density := _sample(after, direction.rotated(angle) * distance).r
+			if density > peak:
+				peak = density
+				width = distance
+		nearest = minf(nearest, width)
+		farthest = maxf(farthest, width)
+		weakest = minf(weakest, peak)
+	_check(nearest > 2.7 and farthest - nearest < 0.35 and weakest > 1.4,
+		"rotated square front reaches all faces and corners (%.2f–%.2f m, weakest density %.2f)" %
+		[nearest, farthest, weakest])
+	_check(_sample(after, Vector2.ZERO).r < 0.2 and absf(_mass(after) / mass_before - 1.0) < 0.001,
+		"square expansion clears the footprint and conserves total fog")
+
+
+func _compression_relaxation() -> void:
+	await _reset()
+	var bounds := Rect2(-6.0, -6.0, 12.0, 12.0)
+	var normal := _state()
+	_field.relax_compressed_fog(bounds)
+	await _steps(1)
+	_check(_difference(normal, _state()) < 0.00001, "relaxation leaves uncompressed fog intact")
+
+	_field.burst_square(Vector3.ZERO, 1.0, 2.3, 0.0, 0.8, 1.2, 0.55, true)
+	await _steps(25)
+	var packed := _state()
+	var peak := 0.0
+	var crest := 0.0
+	for index in range(200):
+		var x := 2.5 + index * 0.0125
+		var density := _sample(packed, Vector2(x, 0.0)).r
+		if density > peak:
+			peak = density
+			crest = x
+	for index in range(18):
+		_field.relax_compressed_fog(bounds)
+		await _steps(1)
+	var spread := _state()
+	var relaxed_peak := 0.0
+	for index in range(200):
+		relaxed_peak = maxf(relaxed_peak, _sample(spread, Vector2(2.5 + index * 0.0125, 0.0)).r)
+	var inner := Vector2(crest - 0.25, 0.0)
+	var outer := Vector2(crest + 0.25, 0.0)
+	_check(relaxed_peak < peak * 0.65
+		and _sample(spread, inner).r > _sample(packed, inner).r + 0.1
+		and _sample(spread, outer).r > _sample(packed, outer).r + 0.1,
+		"after the push ends the crest softens and feeds both flanks (peak %.2f -> %.2f)" %
+		[peak, relaxed_peak])
+	_check(absf(_mass(spread) / _mass(packed) - 1.0) < 0.0003,
+		"compression relaxation conserves the fog mass")
+
+
+func _cube_drop_path() -> void:
+	var demo := preload("res://demo/effects.tscn").instantiate()
+	_field = demo.get_node("FogField")
+	var cube: FogObstacle3D = demo.get_node("Effects/CubeDrop/Cube")
+	var hud: FogDemoHUD = demo.get_node("HUD")
+	_field.settings.density_variation = 0.0
+	_field.settings.turbulence_strength = 0.0
+	_field.settings.thickness = 3.0
+	root.add_child(demo)
+	await _wait_for_cube(cube, 2.6)
+	_check(_sample(_state(), Vector2.ZERO).r > 0.99, "cube above the fog leaves density undisturbed")
+	await _wait_for_cube(cube, 1.0)
+	var airborne := _state()
+	_check(cube.global_position.y > 0.0 and _sample(airborne, Vector2.ZERO).r < 0.8
+		and _sample(airborne, Vector2(1.4, 0.0)).g > 0.5,
+		"descending cube displaces thick fog outward before ground contact")
+
+	_field.settings.thickness = 0.85
+	(hud.get_node("%ResetButton") as Button).pressed.emit()
+	await _wait_for_cube(cube, 0.0)
+	var first_contact := _state()
+	_check(is_zero_approx(cube.global_position.y)
+		and _sample(first_contact, Vector2(0.8, 0.0)).g > 3.0
+		and _sample(first_contact, Vector2(0.0, 0.8)).b > 3.0,
+		"first ground-contact step already pushes thin fog outward along both axes")
+	demo.queue_free()
+	await _frames(4)
+
+
+func _wait_for_cube(cube: Node3D, height: float) -> void:
+	for index in range(240):
+		if cube.global_position.y <= height:
+			return
+		await _frames(1)
+	_check(false, "cube reaches target height %.2f" % height)
 
 
 func _ring(image: Image, minimum: float, maximum: float) -> Dictionary:

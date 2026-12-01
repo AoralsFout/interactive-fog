@@ -1,0 +1,30 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://demo/flat_stage.tscn" id="1_stage"]
+[ext_resource type="Script" path="res://demo/effects_demo.gd" id="2_effects"]
+[ext_resource type="PackedScene" path="res://demo/effects/cube_drop.tscn" id="3_drop"]
+[ext_resource type="Script" path="res://fog/fog_settings.gd" id="4_settings"]
+
+[sub_resource type="Resource" id="Resource_effects_fog"]
+resource_local_to_scene = true
+script = ExtResource("4_settings")
+wind_velocity = Vector2(0, 0)
+density_variation = 0.5
+pressure_solver = 1
+density = 3.0
+albedo = Color(1, 1, 1, 1)
+obstacle_fade = 0.02
+
+[node name="FogEffectsDemo" instance=ExtResource("1_stage")]
+script = ExtResource("2_effects")
+
+[node name="CameraRig" parent="." index="4"]
+distance = 17.0
+target_offset = Vector3(-1.75, 1.65, 0)
+
+[node name="FogField" parent="." index="5"]
+settings = SubResource("Resource_effects_fog")
+
+[node name="Effects" type="Node3D" parent="." index="8"]
+
+[node name="CubeDrop" parent="Effects" instance=ExtResource("3_drop")]

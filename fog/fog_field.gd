@@ -8,6 +8,8 @@ extends Node3D
 signal textures_changed
 signal appearance_changed
 signal settings_replaced
+## 播放中的固定步开始前触发。time 是该步结束时的模拟时间。
+signal simulation_step_started(time: float, step: float)
 
 @export var settings: FogSettings:
 	set(value):
@@ -34,6 +36,11 @@ signal settings_replaced
 @export_node_path("FogVolume") var volume_path := NodePath("FogVolume")
 @export_tool_button("重置雾场", "Reload") var reset_button: Callable = reset_simulation
 
+## 缩放每帧积累的模拟时间。求解器的固定步长保持不变。
+var playback_speed := 1.0:
+	set(value):
+		playback_speed = clampf(value, 0.25, 1.0)
+
 var _simulation: FogSimulationGPU
 var _volume: FogVolume
 var _render_material: ShaderMaterial
@@ -50,6 +57,8 @@ var _cut_positions: Dictionary = {}
 var _active_cuts: Array[FogCut] = []
 var _pending_impulses: Array[PackedFloat32Array] = []
 var _active_bursts: Array[FogBurst] = []
+var _pending_square_pushes: Array[PackedFloat32Array] = []
+var _compression_bounds := Rect2()
 var _expansions := PackedFloat32Array()
 var _warned_obstacle_limit := false
 var _warned_stamp_limit := false
@@ -108,11 +117,13 @@ func _process(delta: float) -> void:
 			_advance_simulation(0.0)
 		return
 	var step := 1.0 / settings.simulation_hz
-	_accumulator += minf(delta, 0.1)
+	_accumulator += minf(delta, 0.1) * playback_speed
 	if _needs_reset or _accumulator >= step:
 		# 每个画面最多提交一次，避免窗口卡住后排队大量 GPU 作业。
 		# 模拟在极低帧率下会减速，这是比追帧爆发更适合此类视觉效果的退化方式。
 		_accumulator = fmod(_accumulator, step)
+		if playing:
+			simulation_step_started.emit(_simulation_time + step, step)
 		_advance_simulation(step)
 
 
@@ -137,6 +148,7 @@ func _rebuild_simulation() -> void:
 
 func reset_simulation() -> void:
 	_needs_reset = true
+	_accumulator = 0.0
 	_simulation_time = 0.0
 	_obstacle_revision = -1
 	_previous_obstacles.clear()
@@ -146,6 +158,8 @@ func reset_simulation() -> void:
 	_active_cuts.clear()
 	_pending_impulses.clear()
 	_active_bursts.clear()
+	_pending_square_pushes.clear()
+	_compression_bounds = Rect2()
 	_expansions.clear()
 
 
@@ -163,19 +177,49 @@ func disturb(world_position: Vector3, radius: float, velocity := Vector2.ZERO,
 ## 径向扩散：推开中心、在移动波前压缩雾量，保留同一密度和材质坐标的历史。
 func burst(world_position: Vector3, radius: float, duration := 0.65,
 		strength := 1.0, swirl := 1.5, rim_width := 0.45) -> void:
-	_queue_radial_flow(world_position, radius, duration, maxf(strength, 0.0), swirl, rim_width)
+	_queue_burst(world_position, radius, duration, maxf(strength, 0.0), swirl, rim_width)
+
+
+## 从正方形足迹向外推雾。angle 是 XZ 平面中从 +X 朝 +Z 的弧度，spread 是每条边的位移。
+func burst_square(world_position: Vector3, half_width: float, spread: float, angle := 0.0,
+		duration := 0.8, strength := 1.0, rim_width := 0.45, quick_start := false) -> void:
+	var start := maxf(half_width, 0.05)
+	_queue_burst(world_position, start + maxf(spread, 0.0), duration, maxf(strength, 0.0),
+		0.0, rim_width, start, angle, quick_start)
+
+
+## 在下一个固定步沿当前方形波前推雾。speed 是四边各自朝外的速度。
+func push_square(world_position: Vector3, half_width: float, speed: float, angle := 0.0,
+		rim_width := 0.45) -> void:
+	if speed <= 0.0 or _burst_limit_reached():
+		return
+	_pending_square_pushes.append(FogBurst.pack_wave(world_position, maxf(half_width, 0.05),
+		minf(speed, FogBurst.MAX_SPEED), maxf(rim_width, 0.08),
+		FogSimulationGPU.ShockType.SQUARE, Vector2.from_angle(angle)))
+
+
+## 本固定步内，把世界 XZ 范围里的过量密度搬向相邻稀处。
+func relax_compressed_fog(world_bounds: Rect2) -> void:
+	if world_bounds.has_area():
+		_compression_bounds = _compression_bounds.merge(world_bounds) if _compression_bounds.has_area() else world_bounds
 
 
 ## 向中心聚雾，沿用径向扩散的通量搬运与障碍遮挡。
 func gather(world_position: Vector3, radius: float, duration := 0.24, strength := 0.18) -> void:
-	_queue_radial_flow(world_position, radius, duration, -maxf(strength, 0.0), 0.0, 0.25)
+	_queue_burst(world_position, radius, duration, -maxf(strength, 0.0), 0.0, 0.25)
 
 
-func _queue_radial_flow(world_position: Vector3, radius: float, duration: float,
-		strength: float, swirl: float, rim_width: float) -> void:
-	if _active_bursts.size() >= FogSimulationGPU.MAX_BURSTS or _pending_impulses.size() + _active_bursts.size() >= FogSimulationGPU.MAX_STAMPS:
+func _queue_burst(world_position: Vector3, radius: float, duration: float,
+		strength: float, swirl: float, rim_width: float, square_half_width := 0.0, angle := 0.0,
+		quick_start := false) -> void:
+	if _burst_limit_reached() or _pending_impulses.size() + _active_bursts.size() >= FogSimulationGPU.MAX_STAMPS:
 		return
-	_active_bursts.append(FogBurst.new(world_position, radius, duration, strength, swirl, rim_width))
+	_active_bursts.append(FogBurst.new(
+		world_position, radius, duration, strength, swirl, rim_width, square_half_width, angle, quick_start))
+
+
+func _burst_limit_reached() -> bool:
+	return _active_bursts.size() + _pending_square_pushes.size() >= FogSimulationGPU.MAX_BURSTS
 
 
 func get_coordinate_texture() -> Texture2D:
@@ -236,9 +280,12 @@ func _advance_simulation(step: float) -> void:
 	if step > 0.0 and not reset and settings.downslope_strength > 0.0 and height_map != null and _get_height_map_warning().is_empty():
 		slope_texture = height_map.get_height_texture()
 		slope_bounds = height_map.world_bounds
+	var compression_bounds := _compression_bounds
+	if step > 0.0:
+		_compression_bounds = Rect2()
 	_simulation.advance(parameters, stamps, obstacles, rebuild, settings.pressure_iterations, _expansions,
 			settings.multigrid_cycles if settings.pressure_solver == FogSettings.PressureSolver.MULTIGRID else 0,
-			slope_texture, slope_bounds)
+			slope_texture, slope_bounds, compression_bounds)
 	_render_material.set_shader_parameter("simulation_time", _simulation_time)
 	_needs_reset = false
 
@@ -275,6 +322,9 @@ func _collect_stamps(step: float) -> PackedFloat32Array:
 		if not wave.is_finished():
 			ongoing_bursts.append(wave)
 	_active_bursts = ongoing_bursts
+	for push in _pending_square_pushes:
+		_expansions.append_array(push)
+	_pending_square_pushes.clear()
 	var live_positions: Dictionary = {}
 	var live_cut_positions: Dictionary = {}
 	for node in get_tree().get_nodes_in_group(&"interactive_fog_interactors"):

@@ -1,0 +1,13 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b2vl7epvqdb0"
+path="res://.godot/imported/compression_relax.glsl-4ebdf0610f2b62ae05cfbcf78e6d72c1.res"
+
+[deps]
+
+source_file="res://fog/shaders/compression_relax.glsl"
+dest_files=["res://.godot/imported/compression_relax.glsl-4ebdf0610f2b62ae05cfbcf78e6d72c1.res"]
+
+[params]

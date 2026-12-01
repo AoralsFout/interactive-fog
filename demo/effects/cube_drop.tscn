@@ -1,0 +1,29 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://demo/effects/cube_drop.gd" id="1_drop"]
+[ext_resource type="Script" path="res://fog/fog_obstacle.gd" id="2_obstacle"]
+
+[sub_resource type="StandardMaterial3D" id="Material_cube"]
+albedo_color = Color(0.74, 0.37, 0.17, 1)
+metallic = 0.18
+roughness = 0.48
+
+[sub_resource type="BoxMesh" id="Mesh_cube"]
+material = SubResource("Material_cube")
+size = Vector3(2, 2, 2)
+
+[node name="CubeDrop" type="Node3D"]
+script = ExtResource("1_drop")
+title = "正方体自由落体"
+
+[node name="Cube" type="Node3D" parent="."]
+position = Vector3(0, 6.5, 0)
+script = ExtResource("2_obstacle")
+enabled = false
+padding = 0.0
+sync_prefab_geometry = false
+height = 2.0
+
+[node name="Mesh" type="MeshInstance3D" parent="Cube"]
+position = Vector3(0, 1, 0)
+mesh = SubResource("Mesh_cube")
