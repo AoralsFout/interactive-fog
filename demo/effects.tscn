@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://demo/effects_demo.gd" id="2_effects"]
 [ext_resource type="PackedScene" path="res://demo/effects/cube_drop.tscn" id="3_drop"]
 [ext_resource type="Script" path="res://fog/fog_settings.gd" id="4_settings"]
+[ext_resource type="PackedScene" path="res://demo/effects/vortex_collapse.tscn" id="5_vortex"]
 
 [sub_resource type="Resource" id="Resource_effects_fog"]
 resource_local_to_scene = true
@@ -28,3 +29,5 @@ settings = SubResource("Resource_effects_fog")
 [node name="Effects" type="Node3D" parent="." index="8"]
 
 [node name="CubeDrop" parent="Effects" instance=ExtResource("3_drop")]
+
+[node name="VortexCollapse" parent="Effects" instance=ExtResource("5_vortex")]

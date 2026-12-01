@@ -122,8 +122,12 @@ func show_effect_choices(titles: PackedStringArray) -> void:
 	%EffectChoice.show()
 	%PlaybackSpeedRow.show()
 	%ResetButton.text = "重播"
-	%HelpPanel.offset_top = -82.0
-	%HelpText.text = "右键拖动  环绕     滚轮  缩放\nR  重播     P  暂停     Tab  场图"
+
+
+func set_effect_input_hint(hint: String) -> void:
+	var controls := "右键拖动  环绕     滚轮  缩放\nR  重播     P  暂停     Tab  场图"
+	%HelpPanel.offset_top = -82.0 if hint.is_empty() else -102.0
+	%HelpText.text = controls if hint.is_empty() else hint + "\n" + controls
 
 
 func _set_playback_speed(index: int) -> void:

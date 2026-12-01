@@ -1,0 +1,31 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://demo/effects/vortex_collapse.gd" id="1_vortex"]
+[ext_resource type="PackedScene" path="res://demo/obstacles/pillar_obstacle.tscn" id="2_pillar"]
+[ext_resource type="PackedScene" path="res://demo/obstacles/box_obstacle.tscn" id="3_wall"]
+
+[node name="VortexCollapse" type="Node3D"]
+script = ExtResource("1_vortex")
+title = "涡核坍缩"
+input_hint = "左键按住  聚雾     拖动  牵引     松开  释放"
+
+[node name="Pillar" parent="." instance=ExtResource("2_pillar")]
+position = Vector3(0.95, 0, -0.3)
+enabled = false
+radius = 0.58
+height = 1.75
+
+[node name="Wall" parent="." instance=ExtResource("3_wall")]
+position = Vector3(2.05, 0, -2.55)
+rotation = Vector3(0, -0.25, 0)
+enabled = false
+box_size = Vector2(3.3, 0.36)
+height = 1.1
+
+[node name="Mesh" parent="Wall" index="0"]
+position = Vector3(0, 0.55, 0)
+
+[node name="CollisionShape3D" parent="Wall/Body" index="0"]
+position = Vector3(0, 0.55, 0)
+
+[editable path="Wall"]
